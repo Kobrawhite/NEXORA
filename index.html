@@ -88,33 +88,23 @@ const fail=e=>{if(e)alert("Erreur : "+e.message);return e};
 function ask(title,typed){return new Promise(done=>{const d=el("dialog"),i=el("input"),close=v=>{d.close();d.remove();done(v)};
   d.append(el("b","",title),typed?i:"",el("div","btns",btn("btn",()=>close(null),"Annuler"),btn("btn main",()=>close(typed?i.value.trim():true),"OK")));
   d.oncancel=()=>close(null);document.body.append(d);d.showModal()})}
-const STYLES=["Afro","Lo-fi","Trap","Chill","Dance","Drill","Amapiano","Pop","Night","Gaming"],WORDS=["Soleil","Brazza","Vibes","Pluie","Rêve","Feu","Océan","Néon","Lune","Route","Calme","Victoire","Sable","Étoile","Pulse","Mango","Ciel","Ombre","Fête","Retour"];
-const soundName=n=>STYLES[n%10]+" "+WORDS[(n*7+Math.floor(n/20))%20]+" #"+n;
-let actx,timer,out,playing=0,muted=false;
-function stop(){clearInterval(timer);if(out)out.disconnect();out=null;playing=0}
-function play(n){
-  if(playing===n)return;stop();if(!n||muted)return;actx=actx||new AudioContext();actx.resume();playing=n;
-  let seed=n*9301+49297;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
-  out=actx.createGain();out.gain.value=.25;out.connect(actx.destination);
-  const step=60/(75+rnd()*65)/4,root=110*2**(Math.floor(rnd()*12)/12),scale=rnd()<.5?[0,3,5,7,10]:[0,2,4,7,9],wave=["sine","triangle","square"][Math.floor(rnd()*3)];
-  const kick=[...Array(16)].map((_,i)=>i%8===0||rnd()<.14),hat=[...Array(16)].map(()=>rnd()<.5),lead=[...Array(32)].map(()=>rnd()<.4?scale[Math.floor(rnd()*5)]:null),bass=[...Array(4)].map(()=>scale[Math.floor(rnd()*3)]);
-  const tone=(t,f,d,type,v,end)=>{const o=actx.createOscillator(),g=actx.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(end)o.frequency.exponentialRampToValueAtTime(end,t+d);
-    g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(out);o.start(t);o.stop(t+d)};
-  let i=0,next=actx.currentTime+.05;
-  timer=setInterval(()=>{while(next<actx.currentTime+.2){const k=i%16;
-    if(kick[k])tone(next,140,.18,"sine",1,40);if(hat[k])tone(next,7000,.03,"square",.08);
-    if(k%4===0)tone(next,root/2*2**(bass[k/4]/12),step*3,"triangle",.6);
-    const m=lead[i%32];if(m!==null)tone(next,root*2*2**(m/12),step*1.8,wave,wave==="square"?.12:.35);
-    next+=step;i++}},50);
+const player=new Audio();player.loop=true;let muted=false,defaults=null;
+const stop=()=>{player.pause();player.removeAttribute("src")};
+function play(url){if(!url||muted)return stop();if(player.getAttribute("src")!==url)player.src=url;player.play().catch(()=>{})}
+addEventListener("pointerdown",()=>{if(player.getAttribute("src")&&player.paused&&!muted)player.play().catch(()=>{})});
+const watch=new IntersectionObserver(list=>{for(const e of list)if(e.isIntersecting)play(e.target.dataset.sound)},{threshold:.6});
+async function tracks(words){
+  try{const r=await fetch("https://api.openverse.org/v1/audio/?page_size=20&source=jamendo&license=cc0,by,by-sa&q="+encodeURIComponent(words));
+    if(!r.ok)return null;return (await r.json()).results.filter(t=>/^https:\/\/prod-\d+\.storage\.jamendo\.com\//.test(t.url)).map(t=>({track:t.url,track_name:(t.title+" · "+t.creator).slice(0,120)}))}
+  catch(e){return null}
 }
-addEventListener("pointerdown",()=>actx&&actx.resume());
-const watch=new IntersectionObserver(list=>{for(const e of list)if(e.isIntersecting)play(+e.target.dataset.sound)},{threshold:.6});
 function soundPicker(chosen){
-  const d=el("dialog"),q=el("input"),list=el("div","sounds");q.placeholder="Chercher un son (ex : Afro, Lune, 250)";
-  const close=()=>{stop();d.close();d.remove()};
-  const draw=()=>{const v=q.value.trim().toLowerCase(),found=[];for(let n=1;n<=1000&&found.length<60;n++)if(soundName(n).toLowerCase().includes(v))found.push(n);
-    list.replaceChildren(...found.map(n=>el("div","row",btn("",()=>{muted=false;playing===n?stop():play(n)},"▶"),el("span","",soundName(n)),btn("use",()=>{chosen(n);close()},"Utiliser"))))};
-  q.oninput=draw;d.oncancel=close;d.append(q,list,btn("btn",close,"Fermer"));document.body.append(d);d.showModal();draw();
+  const d=el("dialog"),q=el("input"),list=el("div","sounds");q.placeholder="Chercher (afro, love, rap, chill…)";
+  const close=()=>{stop();d.close();d.remove()};let wait,last=0;
+  const search=async()=>{const n=++last;list.textContent="Recherche…";const found=await tracks(q.value.trim()||"pop");if(n!==last)return;
+    if(!found||!found.length){list.textContent=found?"Aucune chanson trouvée. Essaie un mot en anglais.":"Catalogue indisponible, réessaie plus tard.";return}
+    list.replaceChildren(...found.map(t=>el("div","row",btn("",()=>{muted=false;player.getAttribute("src")===t.track?stop():play(t.track)},"▶"),el("span","",t.track_name),btn("use",()=>{chosen(t);close()},"Utiliser"))))};
+  q.oninput=()=>{clearTimeout(wait);wait=setTimeout(search,600)};d.oncancel=close;d.append(q,list,btn("btn",close,"Fermer"));document.body.append(d);d.showModal();search();
 }
 let me,stack=[],gen=0,chat=null,feedTab="all";
 function render(){stop();watch.disconnect();gen++;chat=null;$("app").className="";$("nav").hidden=stack.length>1;$("app").replaceChildren();stack.at(-1)(gen)}
@@ -134,9 +124,9 @@ function slide(x,followed){
     if(fail((await db.from("follows").insert({followed:x.user_id})).error))return;followed.add(x.user_id);
     document.querySelectorAll('.follow[data-u="'+x.user_id+'"]').forEach(b=>b.remove())},icon("plus"));
   if(plus)plus.dataset.u=x.user_id;
-  const sound=x.sound||(x.profiles.ai?x.id%1000+1:0);
+  const music=x.track?x:x.profiles.ai&&defaults&&defaults.length?defaults[x.id%defaults.length]:null,sound=music?music.track:"";
   const view=el("div","slide"+(x.image?"":" text"),x.image?media(x.image):el("p","",x.body),
-    el("div","cap",who(x.profiles),el("div","",x.image?x.body:""),sound?btn("song",()=>{muted=!muted;if(muted)stop();else play(sound)},"♫ "+soundName(sound)):null),
+    el("div","cap",who(x.profiles),el("div","",x.image?x.body:""),sound?btn("song",()=>{muted=!muted;if(muted)stop();else play(sound)},"♫ "+music.track_name):null),
     el("div","side",el("div","av-wrap",btn("",()=>push(g=>profile(g,x.user_id)),pic(x.profiles)),plus),like,
       mine?null:btn("",()=>talk(x.profiles),icon("chat"))));
   view.dataset.sound=sound;watch.observe(view);return view;
@@ -147,6 +137,7 @@ function mix(posts){ // hasard, avec environ 1 certifié sur 10
   while(out.length<60&&(vip.length||others.length)){const list=(Math.random()<0.1&&vip.length)||!others.length?vip:others;out.push(list.pop())}
   return out}
 async function feed(g){
+  defaults=defaults||await tracks("chill");if(g!==gen)return;
   $("app").replaceChildren();
   const {data:f}=await db.from("follows").select("followed").eq("follower",me.id),followed=new Set((f||[]).map(x=>x.followed));
   const query=cols=>{const q=db.from("posts").select(cols+",likes(user_id)").order("id",{ascending:false});return feedTab==="subs"?q.in("user_id",[...followed]):q};
@@ -250,10 +241,10 @@ function settings(g,p){
 }
 function publish(g){
   const t=el("textarea"),[f,pick]=file("Ajouter une photo ou une vidéo (20 Mo max)","image/*,video/mp4,video/webm");t.placeholder="Écris une légende…";t.maxLength=1000;t.rows=4;
-  let sound=null;const music=btn("btn",()=>soundPicker(n=>{sound=n;music.textContent="♫ "+soundName(n)}),"♫ Ajouter un son");
+  let sound=null;const music=btn("btn",()=>soundPicker(t=>{sound=t;music.textContent="♫ "+t.track_name}),"♫ Ajouter un son");
   const go=btn("btn main",async()=>{const body=t.value.trim(),x=pick.files[0];if(!body&&!x)return;go.disabled=true;go.textContent="Envoi…";
     const image=x?await upload(x):null;
-    if((!x||image)&&!fail((await db.from("posts").insert(sound?{body,image,sound}:{body,image})).error))return history.back();
+    if((!x||image)&&!fail((await db.from("posts").insert({body,image,...sound})).error))return history.back();
     go.disabled=false;go.textContent="Publier"},"Publier");
   $("app").replaceChildren(bar("Nouvelle publication"),el("div","field",t),f,el("div","btns",music),el("div","btns",go));
 }
